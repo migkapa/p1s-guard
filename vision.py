@@ -55,6 +55,28 @@ top_of_part: pick one
 - tangle: a messy nest of loose loops
 - nothing visible: no plastic can be seen below the head"""
 
+BED_PROMPT = """Close-up of the bed of a 3D printer, where the nozzle is working. The dark speckled surface is the empty bed; faint curved
+lines on it are old scratches. Tall white shapes are finished parts and are fine.
+Look for thin, flat, freshly printed plastic lying on the bed, even if it is small, far back or partly hidden behind a tall part.
+
+flat_plastic: where it is and its shape, or "none"
+edges: does anything stick up from it, such as curls, flakes, torn bits or crumpled strands? Or is it smooth and flat?
+layer: pick one
+- clean: flat outlines, a brim, or a low part with neat straight or curved edges
+- torn or curled: bits of it are torn, crumpled, peeling up or bunched into small jagged lumps
+- tangle: a messy nest of loose loops
+- none: no thin flat plastic is visible"""
+
+# Asked only about a close-up that looked torn: supports, first outlines and bare bed can look torn too.
+CONFIRM_PROMPT = """Close-up of the bed of a 3D printer. Dark speckled surface: the empty bed. Ignore the print head and the finished smooth parts.
+
+description: describe the lowest, flattest plastic on the bed in one short sentence.
+kind: pick the one that fits best
+- neat outline: even, continuous lines or bands lying flat, straight or curved, like a drawing on the bed
+- ribbed part: a low wall or block with a regular row of ribs, teeth or arches along it; these are supports
+- empty bed: only the bed, scratches, specks or printer hardware can be seen
+- torn bits: small jagged scraps, flakes or crumpled strands stick up at random from a thin sheet, or the sheet itself is buckled and lifting"""
+
 
 Status = Literal["ok", "failing", "no_print", "unclear"]
 Problem = Literal["none", "spaghetti", "detached", "blob", "layer_shift", "warping", "no_extrusion", "other"]
@@ -63,7 +85,7 @@ Problem = Literal["none", "spaghetti", "detached", "blob", "layer_shift", "warpi
 class Verdict(BaseModel):
     reason: str
     status: Status
-    problem: Problem
+    problem: Problem | Literal["torn_layer"]  # torn_layer comes only from the close-ups of the bed
     confidence: int
     seen: str = ""  # what the model listed before judging
 
@@ -95,13 +117,33 @@ CLOSE_UP_FAILURES = {"strands or ribbon in the air": "no_extrusion", "tangle": "
 CLOSE_UP_CONFIDENCE = 80
 
 
-def close_up(jpeg: bytes) -> bytes:
-    """Cut out and brighten the area under the print head. On a P1S the bed moves down and the head
-    stays at the same height, so in the built-in camera's picture it is always in the same band."""
+class BedCloseUp(BaseModel):
+    """What the model fills in for each close-up of the bed at nozzle height."""
+    flat_plastic: str
+    edges: str
+    layer: Literal["clean", "torn or curled", "tangle", "none"]
+
+
+class Confirm(BaseModel):
+    """What the model fills in when a bed close-up looked torn."""
+    description: str
+    kind: Literal["neat outline", "ribbed part", "empty bed", "torn bits"]
+
+
+BED_FAILURES = {"torn or curled": "torn_layer", "tangle": "spaghetti"}
+
+# Parts of the picture to enlarge: left, top, right, bottom as shares of its size. On a P1S the bed moves down and
+# the head stays at the same height, so in the built-in camera's picture the nozzle is always in the same band.
+UNDER_HEAD = (.2, .36, .72, 1)
+BED_AREAS = {"middle": (.18, .36, .68, .66), "left": (0, .38, .45, .7), "right": (.55, .38, 1, .7)}
+
+
+def close_up(jpeg: bytes, area: tuple = UNDER_HEAD, width: int = 1024) -> bytes:
+    """Cut out, enlarge and brighten one part of the picture."""
     img = Image.open(io.BytesIO(jpeg)).convert("RGB")
     w, h = img.size
-    img = img.crop((int(w * .2), int(h * .36), int(w * .72), h))
-    img = img.resize((1024, round(1024 * img.height / img.width)), Image.LANCZOS)
+    img = img.crop((int(w * area[0]), int(h * area[1]), int(w * area[2]), int(h * area[3])))
+    img = img.resize((width, round(width * img.height / img.width)), Image.LANCZOS)
     img = img.point([round(255 * (i / 255) ** .7) for i in range(256)] * 3)
     out = io.BytesIO()
     img.save(out, "JPEG", quality=90)
@@ -152,18 +194,36 @@ class Vision:
         return self._ask(base64.b64encode(jpeg).decode(), prompt).verdict()
 
     def look_closer(self, jpeg: bytes, first: Verdict) -> Verdict:
-        """Second look, only for the P1S's own camera. Small models miss filament hanging in the air after a
-        tall print snaps. It can only turn a pass into a failure, never the other way round."""
+        """Close-ups, only for the P1S's own camera. In the whole photo, small models miss filament hanging in the
+        air after a tall print snaps, and a small first layer that tore up behind other parts.
+        They can only turn a pass into a failure, never the other way round."""
         if first.status == "failing" or self._ask != self._ollama:  # only tested with the local model
             return first
         close = close_up(jpeg)
         c = self._ollama(base64.b64encode(close).decode(), CLOSE_UP_PROMPT, CloseUp)
         seen = f"{first.seen} Close-up: {c.below_the_head} ({c.top_of_part})"
         problem = CLOSE_UP_FAILURES.get(c.top_of_part)
-        if not problem or (problem == "no_extrusion" and bed_is_near(close)):
-            return first.model_copy(update={"seen": seen})
-        return Verdict(reason=c.below_the_head, status="failing", problem=problem,
-                       confidence=CLOSE_UP_CONFIDENCE, seen=seen)
+        if problem and not (problem == "no_extrusion" and bed_is_near(close)):
+            return self._failed(problem, c.below_the_head, seen)
+        for name, area in BED_AREAS.items():
+            tile = base64.b64encode(close_up(jpeg, area, 1400)).decode()
+            b = self._ollama(tile, BED_PROMPT, BedCloseUp)
+            seen += f" Bed, {name}: {b.layer}."
+            problem = BED_FAILURES.get(b.layer)
+            reason = b.flat_plastic
+            if problem == "torn_layer":
+                second = self._ollama(tile, CONFIRM_PROMPT, Confirm)
+                seen += f" Second opinion: {second.kind}."
+                if second.kind != "torn bits":
+                    continue
+                reason = second.description
+            if problem:
+                return self._failed(problem, reason, seen)
+        return first.model_copy(update={"seen": seen})
+
+    @staticmethod
+    def _failed(problem: str, reason: str, seen: str) -> Verdict:
+        return Verdict(reason=reason, status="failing", problem=problem, confidence=CLOSE_UP_CONFIDENCE, seen=seen)
 
     def _ollama(self, image: str, prompt: str, form: type[BaseModel] = Answer):
         if form is Answer:

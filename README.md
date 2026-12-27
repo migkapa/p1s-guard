@@ -5,7 +5,8 @@ model on your own Mac looks at a photo every minute and says in plain words what
 look like a failure, you get an alert with the photo. No extra camera, no account, and by default no cloud AI.
 
 **Experimental.** In test photos it spots tangled "spaghetti" well and most photos of a print that snapped
-([test results](#how-well-it-works)). It has not caught a failure on a live printer yet, so keep checking your prints.
+([test results](#how-well-it-works)). On a live printer it has missed the one failure it met so
+far. It now spots that one in the saved photos, but it has not caught a failure live yet, so keep checking your prints.
 
 ![The web page: the latest photo, the AI's answer and the print's progress](docs/web-page.png)
 
@@ -23,7 +24,7 @@ It also warns you when it can't do its job: camera not answering or frozen, pict
 - A Mac that stays on during prints. The guard and page are plain Python and Node, but `start.sh`, the desktop banner
   and staying awake use macOS commands.
 - [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org) 22 or newer, and [Ollama](https://ollama.com) with
-  the default model (developed on an M4 Max, about 5 to 15 seconds a check):
+  the default model (developed on an M4 Max, about 15 to 30 seconds a check):
 
 ```bash
 ollama pull gemma4:12b
@@ -118,11 +119,17 @@ The Bambu failures come from just two prints, and many photos are frames of the 
 numbers on yours. Seven of the 16 snapped photos were used to tune the close-up below; of the nine kept aside, it
 caught seven.
 
-For the built-in camera, a local model looks twice: at the whole photo, then at a brightened close-up of the area under
-the print head. Without the close-up it caught only 2 of the 16 snapped photos, because it missed the filament hanging
-in the air. The close-up also took scratches on the bed and the shiny edge of a low part for hanging filament, so that
-answer is ignored while the bed is right below the head. That rule was added after seeing those false alarms. With it,
-about 80 photos sampled from two prints on a live P1S gave none.
+For the built-in camera, a local model looks several times: at the whole photo, then at a brightened close-up under
+the print head, then at three close-ups of the bed at nozzle height. Without the close-up under the head it caught
+only 2 of the 16 snapped photos, because it missed the filament hanging in the air. The close-up also took scratches
+on the bed and the shiny edge of a low part for hanging filament, so that answer is ignored while the bed is right
+below the head. That rule was added after seeing those false alarms. With it, about 80 photos sampled from two prints
+on a live P1S gave none.
+
+The bed close-ups come from a real miss: a small first layer tore up behind a finished part, and the guard called
+three photos of it fine. It now flags all three, but they are also the photos it was tuned on. Supports and first
+outlines sometimes looked torn too, so a torn layer has to pass a second question. With that, 60 other photos from the
+same two prints gave no false alarm.
 
 The photos are from two public sets, [Masamsa/3d-print-failure-detection](https://huggingface.co/datasets/Masamsa/3d-print-failure-detection)
 and [Javiai/failures-3D-print](https://huggingface.co/datasets/Javiai/failures-3D-print). They are not included here

@@ -2,7 +2,7 @@ import type { Check, Status } from "@/lib/types";
 
 const PROBLEMS: Record<string, string> = {
   spaghetti: "Spaghetti", detached: "Part came loose", blob: "Blob on the nozzle", layer_shift: "Layers shifted",
-  warping: "Corners lifting", no_extrusion: "Printing in the air", other: "Looks wrong", none: "Looks wrong",
+  warping: "Corners lifting", torn_layer: "Torn layer", no_extrusion: "Printing in the air", other: "Looks wrong", none: "Looks wrong",
 };
 
 export function problemName(c: Check): string {

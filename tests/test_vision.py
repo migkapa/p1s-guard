@@ -64,20 +64,28 @@ def test_cloud_request(provider, monkeypatch):
     assert sent.index('"on_the_bed"') < sent.index('"confidence"')      # the answer schema
 
 
-def closer(monkeypatch, top, first_status="ok", photo=None):
-    """Run the close-up with a canned Ollama answer. Returns the result and the requests sent."""
-    sent = []
+def closer(monkeypatch, top, first_status="ok", photo=None, bed=(), second="torn bits"):
+    """Run the close-ups with canned Ollama answers. Returns the result and the requests sent.
+    bed: answers for the middle, left and right of the bed; "clean" when missing."""
+    sent, bed = [], list(bed)
 
     class Reply:
+        def __init__(self, answer):
+            self.answer = answer
+
         def raise_for_status(self):
             pass
 
         def json(self):
-            return {"message": {"content": json.dumps({"below_the_head": "a ribbon", "top_of_part": top})}}
+            return {"message": {"content": self.answer}}
 
-    def post(_url, json, **_):
-        sent.append(json)
-        return Reply()
+    def post(_url, **kw):
+        sent.append(kw["json"])
+        if "top_of_part" in kw["json"]["format"]["properties"]:
+            return Reply(json.dumps({"below_the_head": "a ribbon", "top_of_part": top}))
+        if "kind" in kw["json"]["format"]["properties"]:
+            return Reply(json.dumps({"description": "a sheet", "kind": second}))
+        return Reply(json.dumps({"flat_plastic": "a sheet", "edges": "", "layer": bed.pop(0) if bed else "clean"}))
 
     monkeypatch.setattr(vision.httpx, "post", post)
     out = io.BytesIO()
@@ -111,3 +119,26 @@ def test_strand_ignored_when_bed_is_right_below(monkeypatch):
     assert v.status == "ok"
     v, _ = closer(monkeypatch, "tangle", photo=speckled)
     assert v.problem == "spaghetti"
+
+
+@pytest.mark.parametrize("answers,problem,looks", [
+    (["torn or curled"], "torn_layer", 3),
+    (["clean", "none", "torn or curled"], "torn_layer", 5),
+    (["clean", "tangle"], "spaghetti", 3),
+])
+def test_bed_close_ups_find_failure(monkeypatch, answers, problem, looks):
+    v, sent = closer(monkeypatch, "nothing visible", bed=answers)
+    assert (v.status, v.problem) == ("failing", problem)
+    assert "a sheet" in v.reason and len(sent) == looks
+
+
+def test_all_bed_areas_checked_when_clean(monkeypatch):
+    v, sent = closer(monkeypatch, "nothing visible")
+    assert v.status == "ok" and len(sent) == 1 + len(vision.BED_AREAS)
+
+
+@pytest.mark.parametrize("second", ["neat outline", "ribbed part", "empty bed"])
+def test_second_opinion_clears_torn_layer(monkeypatch, second):
+    v, sent = closer(monkeypatch, "nothing visible", bed=["torn or curled"], second=second)
+    assert v.status == "ok" and second in v.seen
+    assert len(sent) == 2 + len(vision.BED_AREAS)      # the other areas are still checked
