@@ -126,6 +126,13 @@ on the bed and the shiny edge of a low part for hanging filament, so that answer
 below the head. That rule was added after seeing those false alarms. With it, about 80 photos sampled from two prints
 on a live P1S gave none.
 
+It then sent one false alarm on the last layer of a good print: the head was so far to the left that the close-up
+missed it, and a curved part with tree supports looked like a hanging ribbon. Hanging filament now has to pass a second
+question, asked with a wider picture that always shows the head. That clears all three photos it got wrong on that
+print, and still confirms all eight snapped photos where the close-up saw hanging filament. The question was written
+with those same photos. It is not reliable alone: asked about 14 other good photos of that print, it saw hanging
+plastic in three. So it is only asked when the close-up saw some too.
+
 The bed close-ups come from a real miss: a small first layer tore up behind a finished part, and the guard called
 three photos of it fine. It now flags all three, but they are also the photos it was tuned on. Supports and first
 outlines sometimes looked torn too, so a torn layer has to pass a second question. With that, 60 other photos from the

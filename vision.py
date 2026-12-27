@@ -55,6 +55,17 @@ top_of_part: pick one
 - tangle: a messy nest of loose loops
 - nothing visible: no plastic can be seen below the head"""
 
+# Asked only when strands seemed to hang from the head, with a wider picture that always has the head in it. When the
+# head is far to the side the close-up misses it, and a curved part and its supports look like a hanging ribbon.
+GAP_PROMPT = """Photo from inside a 3D printer. The large white and black box in the upper part is the print head; the nozzle is at its bottom.
+The dark smooth panels behind are the printer's walls. White shapes standing on the bed are printed parts and their supports.
+
+under_the_nozzle: what is directly below the bottom of the print head? One short sentence.
+gap: pick one
+- part right below: the top of a printed part is right under the head, with almost no gap
+- loose plastic in the gap: there is open space under the head, and a thin strand, ribbon or faint veil of plastic hangs down through it
+- empty gap: open space under the head and nothing hanging in it"""
+
 BED_PROMPT = """Close-up of the bed of a 3D printer, where the nozzle is working. The dark speckled surface is the empty bed; faint curved
 lines on it are old scratches. Tall white shapes are finished parts and are fine.
 Look for thin, flat, freshly printed plastic lying on the bed, even if it is small, far back or partly hidden behind a tall part.
@@ -117,6 +128,12 @@ CLOSE_UP_FAILURES = {"strands or ribbon in the air": "no_extrusion", "tangle": "
 CLOSE_UP_CONFIDENCE = 80
 
 
+class Gap(BaseModel):
+    """What the model fills in when strands seemed to hang from the head."""
+    under_the_nozzle: str
+    gap: Literal["part right below", "loose plastic in the gap", "empty gap"]
+
+
 class BedCloseUp(BaseModel):
     """What the model fills in for each close-up of the bed at nozzle height."""
     flat_plastic: str
@@ -135,6 +152,7 @@ BED_FAILURES = {"torn or curled": "torn_layer", "tangle": "spaghetti"}
 # Parts of the picture to enlarge: left, top, right, bottom as shares of its size. On a P1S the bed moves down and
 # the head stays at the same height, so in the built-in camera's picture the nozzle is always in the same band.
 UNDER_HEAD = (.2, .36, .72, 1)
+WITH_HEAD = (0, .12, .75, 1)
 BED_AREAS = {"middle": (.18, .36, .68, .66), "left": (0, .38, .45, .7), "right": (.55, .38, 1, .7)}
 
 
@@ -203,7 +221,16 @@ class Vision:
         c = self._ollama(base64.b64encode(close).decode(), CLOSE_UP_PROMPT, CloseUp)
         seen = f"{first.seen} Close-up: {c.below_the_head} ({c.top_of_part})"
         problem = CLOSE_UP_FAILURES.get(c.top_of_part)
-        if problem and not (problem == "no_extrusion" and bed_is_near(close)):
+        if problem == "no_extrusion":
+            if bed_is_near(close):
+                problem = None
+            else:
+                wide = base64.b64encode(close_up(jpeg, WITH_HEAD, 1200)).decode()
+                second = self._ollama(wide, GAP_PROMPT, Gap)
+                seen += f" Second opinion: {second.gap}."
+                if second.gap != "loose plastic in the gap":
+                    problem = None
+        if problem:
             return self._failed(problem, c.below_the_head, seen)
         for name, area in BED_AREAS.items():
             tile = base64.b64encode(close_up(jpeg, area, 1400)).decode()

@@ -64,7 +64,8 @@ def test_cloud_request(provider, monkeypatch):
     assert sent.index('"on_the_bed"') < sent.index('"confidence"')      # the answer schema
 
 
-def closer(monkeypatch, top, first_status="ok", photo=None, bed=(), second="torn bits"):
+def closer(monkeypatch, top, first_status="ok", photo=None, bed=(), second="torn bits",
+           gap="loose plastic in the gap"):
     """Run the close-ups with canned Ollama answers. Returns the result and the requests sent.
     bed: answers for the middle, left and right of the bed; "clean" when missing."""
     sent, bed = [], list(bed)
@@ -83,6 +84,8 @@ def closer(monkeypatch, top, first_status="ok", photo=None, bed=(), second="torn
         sent.append(kw["json"])
         if "top_of_part" in kw["json"]["format"]["properties"]:
             return Reply(json.dumps({"below_the_head": "a ribbon", "top_of_part": top}))
+        if "gap" in kw["json"]["format"]["properties"]:
+            return Reply(json.dumps({"under_the_nozzle": "a part", "gap": gap}))
         if "kind" in kw["json"]["format"]["properties"]:
             return Reply(json.dumps({"description": "a sheet", "kind": second}))
         return Reply(json.dumps({"flat_plastic": "a sheet", "edges": "", "layer": bed.pop(0) if bed else "clean"}))
@@ -119,6 +122,14 @@ def test_strand_ignored_when_bed_is_right_below(monkeypatch):
     assert v.status == "ok"
     v, _ = closer(monkeypatch, "tangle", photo=speckled)
     assert v.problem == "spaghetti"
+
+
+@pytest.mark.parametrize("gap", ["part right below", "empty gap"])
+def test_second_opinion_clears_strand(monkeypatch, gap):
+    v, sent = closer(monkeypatch, "strands or ribbon in the air", gap=gap)
+    assert v.status == "ok" and gap in v.seen
+    assert len(sent) == 2 + len(vision.BED_AREAS)      # the bed is still checked
+    assert sent[1]["messages"][0]["images"] != sent[0]["messages"][0]["images"]      # a wider picture
 
 
 @pytest.mark.parametrize("answers,problem,looks", [
