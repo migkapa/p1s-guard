@@ -35,6 +35,9 @@ class FakeVision:
             raise a
         return a
 
+    def look_closer(self, _jpeg, first):
+        return first
+
 
 class FakeNotifier:
     def __init__(self):

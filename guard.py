@@ -105,6 +105,8 @@ class Guard:
             context += f"\nThe printer reports: {self.printer.describe()}"
         try:
             verdict = self.vision.judge(jpeg, context)
+            if not self.cam["url"]:
+                verdict = self.vision.look_closer(jpeg, verdict)
         except Exception as e:  # any provider error means the same thing: we can't see
             raise Blind(f"AI check failed ({type(e).__name__}: {str(e)[:150]})") from e
         self.last_file = self.save(jpeg, verdict)
@@ -292,7 +294,12 @@ def main():
     if a.command == "check":
         if not a.photo:
             p.error("check needs a photo")
-        print(vision.judge(prepare(a.photo.read_bytes())).model_dump_json(indent=2))
+        jpeg = prepare(a.photo.read_bytes())
+        if cfg["camera"]["url"]:
+            verdict = vision.judge(jpeg)
+        else:
+            verdict = vision.look_closer(jpeg, vision.judge(jpeg, CHAMBER_VIEW))
+        print(verdict.model_dump_json(indent=2))
         return
     if not cfg["camera"]["url"] and not (pc["host"] and pc["access_code"]):
         raise SystemExit("Fill in host and access_code under [printer] in config.toml, "

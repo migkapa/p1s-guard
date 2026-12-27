@@ -4,7 +4,7 @@ import io
 from typing import Literal
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 from pydantic import BaseModel, Field
 
 DEFAULT_MODELS = {
@@ -43,6 +43,18 @@ First describe, then judge:
 confidence: 0-100, how sure you are of the status.
 reason: one short plain sentence describing what you see."""
 
+CLOSE_UP_PROMPT = """Close-up from inside a 3D printer. The white and black box at the top is the print head; the nozzle is at its bottom.
+The dark smooth panels behind are the printer's walls. A dark speckled surface is the empty bed.
+Look only at what is directly below the head.
+
+below_the_head: describe it in one short sentence.
+top_of_part: pick one
+- solid part reaches the head: a solid part, thick or thin, or a flat first layer, ends just under the head with a clean top
+- ragged or leaning part: a part is there but its top is frayed with bits sticking out, or it clearly leans over
+- strands or ribbon in the air: thin lines, a curved ribbon or a faint see-through veil of plastic hangs from the head with open space around it
+- tangle: a messy nest of loose loops
+- nothing visible: no plastic can be seen below the head"""
+
 
 Status = Literal["ok", "failing", "no_print", "unclear"]
 Problem = Literal["none", "spaghetti", "detached", "blob", "layer_shift", "warping", "no_extrusion", "other"]
@@ -68,6 +80,46 @@ class Answer(BaseModel):
     def verdict(self) -> Verdict:
         return Verdict(reason=self.reason, status=self.status, problem=self.problem, confidence=self.confidence,
                        seen=f"On the bed: {self.on_the_bed} Loose plastic: {self.loose_plastic}")
+
+
+class CloseUp(BaseModel):
+    """What the model fills in for the close-up under the print head."""
+    below_the_head: str
+    top_of_part: Literal["solid part reaches the head", "ragged or leaning part", "strands or ribbon in the air",
+                         "tangle", "nothing visible"]
+
+
+# Close-up answers that mean the print has failed. The model gives no confidence here: 80 passes the default limit.
+CLOSE_UP_FAILURES = {"strands or ribbon in the air": "no_extrusion", "tangle": "spaghetti",
+                     "ragged or leaning part": "detached"}
+CLOSE_UP_CONFIDENCE = 80
+
+
+def close_up(jpeg: bytes) -> bytes:
+    """Cut out and brighten the area under the print head. On a P1S the bed moves down and the head
+    stays at the same height, so in the built-in camera's picture it is always in the same band."""
+    img = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    w, h = img.size
+    img = img.crop((int(w * .2), int(h * .36), int(w * .72), h))
+    img = img.resize((1024, round(1024 * img.height / img.width)), Image.LANCZOS)
+    img = img.point([round(255 * (i / 255) ** .7) for i in range(256)] * 3)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+BED_TEXTURE = 2.5  # test photos: hanging strands 1.8 or less, false alarms 3.4 or more
+
+
+def bed_is_near(close: bytes) -> bool:
+    """True when the close-up shows the speckled bed right below the head, not the smooth walls behind a lowered
+    bed. Nothing can hang far through the air then, so a "strand" is a scratch or the shiny edge of a low part."""
+    img = Image.open(io.BytesIO(close)).convert("L")
+    w, h = img.size
+    grain = ImageChops.difference(img, img.filter(ImageFilter.GaussianBlur(4)))
+    tiles = [ImageStat.Stat(grain.crop((i * w // 10, int(h * .55), (i + 1) * w // 10, int(h * .75)))) for i in range(10)]
+    # The 4th lowest of 10 tiles, so a part or debris covering some of them doesn't count as bed.
+    return sorted(t.mean[0] + t.median[0] for t in tiles)[3] > BED_TEXTURE
 
 
 def enlarge(image: str) -> str:
@@ -99,18 +151,34 @@ class Vision:
         prompt = PROMPT + (f"\n\n{context}" if context else "")
         return self._ask(base64.b64encode(jpeg).decode(), prompt).verdict()
 
-    def _ollama(self, image: str, prompt: str) -> Answer:
+    def look_closer(self, jpeg: bytes, first: Verdict) -> Verdict:
+        """Second look, only for the P1S's own camera. Small models miss filament hanging in the air after a
+        tall print snaps. It can only turn a pass into a failure, never the other way round."""
+        if first.status == "failing" or self._ask != self._ollama:  # only tested with the local model
+            return first
+        close = close_up(jpeg)
+        c = self._ollama(base64.b64encode(close).decode(), CLOSE_UP_PROMPT, CloseUp)
+        seen = f"{first.seen} Close-up: {c.below_the_head} ({c.top_of_part})"
+        problem = CLOSE_UP_FAILURES.get(c.top_of_part)
+        if not problem or (problem == "no_extrusion" and bed_is_near(close)):
+            return first.model_copy(update={"seen": seen})
+        return Verdict(reason=c.below_the_head, status="failing", problem=problem,
+                       confidence=CLOSE_UP_CONFIDENCE, seen=seen)
+
+    def _ollama(self, image: str, prompt: str, form: type[BaseModel] = Answer):
+        if form is Answer:
+            image = enlarge(image)
         r = httpx.post(f"{self.ollama_url}/api/chat", timeout=180, json={
             "model": self.model,
             "stream": False,
             "think": False,
             "keep_alive": "10m",
-            "format": Answer.model_json_schema(),
+            "format": form.model_json_schema(),
             "options": {"temperature": 0},
-            "messages": [{"role": "user", "content": prompt, "images": [enlarge(image)]}],
+            "messages": [{"role": "user", "content": prompt, "images": [image]}],
         })
         r.raise_for_status()
-        return Answer.model_validate_json(r.json()["message"]["content"])
+        return form.model_validate_json(r.json()["message"]["content"])
 
     def _anthropic(self, image: str, prompt: str) -> Answer:
         r = self.client.messages.parse(

@@ -4,7 +4,7 @@ Watches a Bambu Lab P1S through its own chamber camera and tells your phone when
 model on your own Mac looks at a photo every minute and says in plain words what it sees. If two photos in a row
 look like a failure, you get an alert with the photo. No extra camera, no account, and by default no cloud AI.
 
-**Experimental.** It spots tangled "spaghetti" well in test photos, but missed most photos of a print that snapped
+**Experimental.** In test photos it spots tangled "spaghetti" well and most photos of a print that snapped
 ([test results](#how-well-it-works)). It has not caught a failure on a live printer yet, so keep checking your prints.
 
 ![The web page: the latest photo, the AI's answer and the print's progress](docs/web-page.png)
@@ -23,7 +23,7 @@ It also warns you when it can't do its job: camera not answering or frozen, pict
 - A Mac that stays on during prints. The guard and page are plain Python and Node, but `start.sh`, the desktop banner
   and staying awake use macOS commands.
 - [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org) 22 or newer, and [Ollama](https://ollama.com) with
-  the default model (developed on an M4 Max, about 5 to 10 seconds a photo):
+  the default model (developed on an M4 Max, about 5 to 15 seconds a check):
 
 ```bash
 ollama pull gemma4:12b
@@ -109,21 +109,27 @@ the test.
 | Photos | Judged right |
 |---|---|
 | Spaghetti on other printers | 36 of 36 |
-| Spaghetti, same Bambu camera view | 16 of 20 |
-| Tall print snapped, same Bambu camera view | **2 of 16** |
+| Spaghetti, same Bambu camera view | 19 of 20 |
+| Tall print snapped, same Bambu camera view | 12 of 16 |
 | Good prints on other printers, no false alarm | 21 of 21 |
 | Good prints, same Bambu camera view, no false alarm | 34 of 34 |
 
-The four missed spaghetti photos show only the first few loops; every photo of the full tangle was caught. The
-Bambu failures come from just two prints, and many photos are frames of the same print, so expect different numbers
-on yours. On a live P1S it also ran 135 checks over one print without an alert.
+The Bambu failures come from just two prints, and many photos are frames of the same print, so expect different
+numbers on yours. Seven of the 16 snapped photos were used to tune the close-up below; of the nine kept aside, it
+caught seven.
+
+For the built-in camera, a local model looks twice: at the whole photo, then at a brightened close-up of the area under
+the print head. Without the close-up it caught only 2 of the 16 snapped photos, because it missed the filament hanging
+in the air. The close-up also took scratches on the bed and the shiny edge of a low part for hanging filament, so that
+answer is ignored while the bed is right below the head. That rule was added after seeing those false alarms. With it,
+about 80 photos sampled from two prints on a live P1S gave none.
 
 The photos are from two public sets, [Masamsa/3d-print-failure-detection](https://huggingface.co/datasets/Masamsa/3d-print-failure-detection)
 and [Javiai/failures-3D-print](https://huggingface.co/datasets/Javiai/failures-3D-print). They are not included here
 because neither set states a license.
 
-What helped most was making the model list everything on the bed, and any loose plastic, before it judges. The
-photo is also enlarged first, because small models miss small, far-away parts.
+What helped most on the first look was making the model list everything on the bed, and any loose plastic, before it
+judges. The photo is also enlarged first, because small models miss small, far-away parts.
 
 ## Pausing (optional)
 
