@@ -1,0 +1,34 @@
+# Copy to config.toml and fill in. config.toml is git-ignored.
+
+[printer]
+# On the printer: Settings > WLAN shows the IP address and access code. The serial number is in
+# Settings > Device. Reserve the IP address in your router so it doesn't change.
+host = ""
+serial = ""              # lets the guard sleep between prints and report printer errors
+access_code = ""
+auto_pause = false       # pause on a confirmed failure; needs LAN-only + Developer Mode
+
+[camera]
+url = ""                 # empty = the P1S's own camera. For an ESP32: "http://p1s-cam.local/capture"
+rotate = 0               # 90, 180 or 270 if another camera is mounted turned
+
+[ai]
+# ollama = free, runs on this Mac. The others need an API key in the environment:
+# ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY.
+provider = "ollama"                    # ollama | anthropic | openai | google
+model = ""                             # empty = default for the provider (see vision.py)
+ollama_url = "http://localhost:11434"
+
+[guard]
+interval_s = 60          # time between checks
+recheck_s = 10           # after a bad picture, look again this soon
+bad_checks_needed = 2    # bad pictures in a row before warning you
+min_confidence = 70      # ignore "failing" answers less sure than this (0-100)
+remind_every_s = 600     # repeat the warning while it still looks bad
+blind_after = 5          # warn after this many failed checks in a row
+keep_photos = 500        # last photos and answers kept in history/
+
+[notify]
+mac = true               # banner on this Mac
+ntfy_url = "https://ntfy.sh"
+ntfy_topic = ""          # long random name; anyone who knows it can see the alerts

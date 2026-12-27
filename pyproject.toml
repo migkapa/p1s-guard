@@ -1,0 +1,27 @@
+[project]
+name = "p1s-guard"
+version = "0.1.0"
+description = "Watches a Bambu Lab P1S through its own camera and warns when a print goes wrong"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+  "httpx>=0.27",
+  "paho-mqtt>=2.1",
+  "pillow>=10",
+  "pydantic>=2",
+]
+
+[project.optional-dependencies]
+anthropic = ["anthropic"]
+openai = ["openai"]
+google = ["google-genai"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

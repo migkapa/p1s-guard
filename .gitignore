@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+config.toml
+history/
+firmware/p1s_cam/secrets.h
+state/
+feedback/
+web/node_modules/
+web/.next/
+web/next-env.d.ts
+*.tsbuildinfo
